@@ -26,6 +26,7 @@ import androidx.navigation.fragment.findNavController
 import com.gestiontraza.app.R
 import com.gestiontraza.app.bluetooth.BtConexion
 import com.gestiontraza.app.bluetooth.BtConnectionViewModel
+import com.gestiontraza.app.bluetooth.mostrarBusquedaDeLectores
 import com.gestiontraza.app.data.ActualizacionChecker
 import com.gestiontraza.app.data.ActualizacionInfo
 import com.gestiontraza.app.data.ApiClient
@@ -282,6 +283,9 @@ class HomeFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
+        // Sesiones guardadas en este teléfono → web (módulo Sesiones en dispositivos). Sigue aunque se salga de Inicio.
+        val app = requireContext().applicationContext
+        requireActivity().lifecycleScope.launch { com.gestiontraza.app.data.SyncDispositivo.sincronizar(app) }
         actualizarBadgePendientes()
         actualizarBadgeInformes()
     }
@@ -404,6 +408,7 @@ class HomeFragment : Fragment() {
                 .setTitle("Sin dispositivos")
                 .setMessage("Vinculá el lector RFID en Ajustes → Bluetooth y volvé a intentar.\n\nSi ya lo habías vinculado, revisá que la app tenga el permiso \"Dispositivos cercanos\" (Ajustes → Aplicaciones → esta app → Permisos).\n\nSi tu lector funciona en modo HID (teclado), no necesitás conectarlo aquí.")
                 .setPositiveButton("OK", null)
+                .setNeutralButton("Buscar sin vincular") { _, _ -> buscarLectorSinVincular() }
                 .show()
             return
         }
@@ -420,7 +425,16 @@ class HomeFragment : Fragment() {
                 btVm.conectar(devices[idx])
             }
             .setNegativeButton("Cancelar", null)
+            .setNeutralButton("Buscar sin vincular") { _, _ -> buscarLectorSinVincular() }
             .show()
+    }
+
+    // Lectores que no hace falta (o no se puede) vincular en los Ajustes del teléfono: se buscan y se conectan por BLE.
+    private fun buscarLectorSinVincular() {
+        mostrarBusquedaDeLectores { lector ->
+            pedirPermisoNotificacion()
+            btVm.conectar(lector, sinVincular = true)
+        }
     }
 
     // Sin este permiso (Android 13+) el lector igual se conecta y se mantiene, pero

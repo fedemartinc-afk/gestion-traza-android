@@ -10,6 +10,7 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
@@ -27,8 +28,8 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * "Informes VISEC": las verificaciones que el usuario mandó desde la app, con el número y el nombre del informe, el resultado
- * (caravanas habilitadas e inhabilitadas) y el Excel para compartir. Solo se llega acá si el usuario tiene el módulo VISEC.
+ * "Informes VISEC": las verificaciones que el usuario mandó desde la app, con el nombre del informe, el resultado
+ * (caravanas habilitadas e inhabilitadas), el Excel para compartir y los PDF para abrir, descargar o compartir. Solo se llega acá si el usuario tiene el módulo VISEC.
  */
 class InformesVisecFragment : Fragment() {
 
@@ -148,7 +149,162 @@ class InformesVisecFragment : Fragment() {
                     .apply { topMargin = dp(8); gravity = Gravity.START }
             })
         }
+        botonPdfs(caja, x)
         return caja
+    }
+
+    /** Un solo botón "PDF (n)": al tocarlo se elige cuál abrir, descargar o compartir, o se hace con todos juntos. */
+    private fun botonPdfs(caja: LinearLayout, x: JSONObject) {
+        val pdfs = x.optJSONArray("pdfs") ?: return
+        if (pdfs.length() == 0) return
+        val dtes = (0 until pdfs.length()).map { pdfs.optJSONObject(it)?.optString("dte").orEmpty() }
+        caja.addView(botonContorno("📄  PDF (${dtes.size})") { elegirPdf(x.optLong("id"), x.optString("nombre"), dtes) }.apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dp(4) }
+        })
+    }
+
+    private fun botonContorno(texto: String, alTocar: (MaterialButton) -> Unit) =
+        MaterialButton(requireContext(), null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = texto
+            isAllCaps = false
+            setOnClickListener { alTocar(this) }
+        }
+
+    private fun elegirPdf(id: Long, nombre: String, dtes: List<String>) {
+        val ctx = requireContext()
+        fun fila(vararg botones: MaterialButton) = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            botones.forEach {
+                it.textSize = 12f
+                it.setPadding(dp(4), it.paddingTop, dp(4), it.paddingBottom)
+                addView(it, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) })
+            }
+        }
+        val lista = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(4), dp(18), 0) }
+        dtes.forEachIndexed { n, dte ->
+            lista.addView(texto(if (dte.isNotBlank()) "DTe $dte" else "PDF ${n + 1}", 14f, negrita = true).apply { setPadding(0, dp(8), 0, 0) })
+            lista.addView(fila(
+                botonContorno("Abrir") { b -> conPdfs(b, id, listOf(n)) { abrirPdf(it.first()) } },
+                botonContorno("Descargar") { b -> conPdfs(b, id, listOf(n)) { descargarPdfs(it) } },
+                botonContorno("Compartir") { b -> conPdfs(b, id, listOf(n)) { compartirPdfs(it, nombre) } }
+            ))
+        }
+        if (dtes.size > 1) {
+            val todos = dtes.indices.toList()
+            lista.addView(texto("Todos juntos (${dtes.size})", 14f, negrita = true).apply { setPadding(0, dp(14), 0, 0) })
+            lista.addView(fila(
+                botonContorno("Descargar todos") { b -> conPdfs(b, id, todos) { descargarPdfs(it) } },
+                botonContorno("Compartir todos") { b -> conPdfs(b, id, todos) { compartirPdfs(it, nombre) } }
+            ))
+        }
+        androidx.appcompat.app.AlertDialog.Builder(ctx).setTitle("PDF del informe")
+            .setView(android.widget.ScrollView(ctx).apply { addView(lista) })
+            .setNegativeButton("Cerrar", null)
+            .show()
+    }
+
+    private class Pdf(val nombre: String, val bytes: ByteArray)
+
+    /** Baja de la web los PDF pedidos y recién cuando están todos los pasa a [usar]. */
+    private fun conPdfs(boton: MaterialButton, id: Long, cuales: List<Int>, usar: (List<Pdf>) -> Unit) {
+        val base = session.baseUrl()
+        val token = session.token
+        boton.isEnabled = false
+        viewLifecycleOwner.lifecycleScope.launch {
+            val respuestas = withContext(Dispatchers.IO) { cuales.map { ApiClient.pdfVisec(base, token, id, it) } }
+            if (_binding == null) return@launch
+            boton.isEnabled = true
+            val mal = respuestas.firstOrNull { !it.ok || it.bytes == null }
+            if (mal != null) {
+                Toast.makeText(requireContext(), mal.mensaje.ifBlank { "No se pudo bajar el PDF." }, Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            val pdfs = respuestas.mapIndexed { i, r ->
+                Pdf(r.nombre.replace(Regex("[^\\p{L}\\p{N} ._-]"), "").ifBlank { "informe_visec_${i + 1}.pdf" }, r.bytes!!)
+            }
+            try { usar(pdfs) }
+            catch (e: Exception) { Toast.makeText(requireContext(), "No se pudo: ${e.message}", Toast.LENGTH_LONG).show() }
+        }
+    }
+
+    /** Copias temporales para abrir o compartir. */
+    private fun temporales(pdfs: List<Pdf>): ArrayList<android.net.Uri> {
+        val ctx = requireContext()
+        val dir = File(ctx.cacheDir, "compartir").apply { mkdirs() }
+        dir.listFiles()?.forEach { it.delete() }
+        return ArrayList(pdfs.map { p ->
+            FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", File(dir, p.nombre).also { it.writeBytes(p.bytes) })
+        })
+    }
+
+    private fun abrirPdf(pdf: Pdf) {
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(temporales(listOf(pdf)).first(), "application/pdf")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try { startActivity(intent) }
+        catch (e: android.content.ActivityNotFoundException) {
+            Toast.makeText(requireContext(), "El teléfono no tiene una aplicación para abrir PDF. Usá Descargar o Compartir.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun compartirPdfs(pdfs: List<Pdf>, asunto: String) {
+        val uris = temporales(pdfs)
+        val intent = if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris.first())
+            else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+        intent.type = "application/pdf"
+        intent.putExtra(Intent.EXTRA_SUBJECT, asunto)
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        startActivity(Intent.createChooser(intent, "Compartir PDF"))
+    }
+
+    /** Los deja en Descargas del teléfono. En Android 8 y 9 se elige dónde guardar (varios van juntos en un .zip). */
+    private fun descargarPdfs(pdfs: List<Pdf>) {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) {
+            if (pdfs.size == 1) {
+                porGuardar = pdfs.first().bytes
+                guardarPdf.launch(pdfs.first().nombre)
+            } else {
+                val salida = java.io.ByteArrayOutputStream()
+                java.util.zip.ZipOutputStream(salida).use { zip ->
+                    pdfs.forEachIndexed { i, p ->
+                        zip.putNextEntry(java.util.zip.ZipEntry("${i + 1}_${p.nombre}"))
+                        zip.write(p.bytes)
+                        zip.closeEntry()
+                    }
+                }
+                porGuardar = salida.toByteArray()
+                guardarZip.launch("PDF_informe_VISEC.zip")
+            }
+            return
+        }
+        val resolver = requireContext().contentResolver
+        for (p in pdfs) {
+            val datos = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Downloads.DISPLAY_NAME, p.nombre)
+                put(android.provider.MediaStore.Downloads.MIME_TYPE, "application/pdf")
+            }
+            val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, datos)
+                ?: throw java.io.IOException("no se pudo crear el archivo")
+            resolver.openOutputStream(uri)!!.use { it.write(p.bytes) }
+        }
+        val mensaje = if (pdfs.size == 1) "✓ Guardado en Descargas: ${pdfs.first().nombre}" else "✓ ${pdfs.size} PDF guardados en Descargas"
+        Toast.makeText(requireContext(), mensaje, Toast.LENGTH_LONG).show()
+    }
+
+    private var porGuardar: ByteArray? = null
+
+    private val guardarPdf = registerForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { guardarEn(it) }
+    private val guardarZip = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { guardarEn(it) }
+
+    private fun guardarEn(uri: android.net.Uri?) {
+        val bytes = porGuardar
+        porGuardar = null
+        val ctx = context ?: return
+        if (uri == null || bytes == null) return
+        val ok = runCatching { ctx.contentResolver.openOutputStream(uri)!!.use { it.write(bytes) } }.isSuccess
+        Toast.makeText(ctx, if (ok) "✓ Guardado" else "No se pudo guardar", Toast.LENGTH_LONG).show()
     }
 
     /** Baja el Excel de la web y abre el menú de compartir del teléfono (WhatsApp, correo, Drive...). */

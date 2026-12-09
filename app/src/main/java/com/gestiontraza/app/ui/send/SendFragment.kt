@@ -272,7 +272,7 @@ class SendFragment : Fragment() {
             val base = SenasaClient.senasaBase(session.senasaEnv)
             val estadosPorCod = ConsultaConReintentos.consultar(
                 caravanas,
-                esValido = { it.ok }
+                esValido = { !it.muchasSolicitudes }
             ) { cod ->
                 withContext(Dispatchers.IO) {
                     SenasaClient.consultarCaravana(base, session.wsUsername, session.wsToken, cod)

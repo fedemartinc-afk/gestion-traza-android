@@ -100,7 +100,8 @@ class BtManager(private val adapter: BluetoothAdapter?, private val context: Con
     fun pairedDevices(): List<BluetoothDevice> =
         adapter?.bondedDevices?.toList() ?: emptyList()
 
-    fun connect(device: BluetoothDevice) {
+    /** [soloBle]: el lector se eligió buscándolo (sin vincular): se conecta solo por BLE, sin probar SPP clásico. */
+    fun connect(device: BluetoothDevice, soloBle: Boolean = false) {
         disconnect()
         // disconnect() cancela el intento anterior: dos conexiones simultáneas al
         // mismo lector se estorban entre sí y alargan la espera.
@@ -175,7 +176,9 @@ class BtManager(private val adapter: BluetoothAdapter?, private val context: Con
             // Cada intento SPP fallido tarda ~20 s: si Android informa que el
             // dispositivo es solo-BLE se empieza por BLE. Si falla, se prueba el
             // otro camino igual, para no perder lectores mal clasificados.
-            val conectado = if (device.type == BluetoothDevice.DEVICE_TYPE_LE) {
+            val conectado = if (soloBle) {
+                porBle()
+            } else if (device.type == BluetoothDevice.DEVICE_TYPE_LE) {
                 porBle() || porSpp()
             } else {
                 porSpp() || porBle()
@@ -183,7 +186,7 @@ class BtManager(private val adapter: BluetoothAdapter?, private val context: Con
             if (!conectado) {
                 // Se informa el error del camino que corresponde al lector, no el
                 // del último probado (un lector clásico no tiene nada que ver con BLE).
-                val causa = if (device.type == BluetoothDevice.DEVICE_TYPE_LE) errorBle ?: errorSpp else errorSpp ?: errorBle
+                val causa = if (soloBle || device.type == BluetoothDevice.DEVICE_TYPE_LE) errorBle ?: errorSpp else errorSpp ?: errorBle
                 withContext(Dispatchers.Main) { listener?.onError("No se pudo conectar: ${causa?.message}") }
             }
         }
@@ -291,6 +294,13 @@ class BtManager(private val adapter: BluetoothAdapter?, private val context: Con
                 // Android admite una sola operación GATT a la vez: los descriptores
                 // se escriben de a uno, esperando la confirmación de cada uno.
                 override fun onDescriptorWrite(g: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
+                    Log.i("BtManager", "BLE suscripción a ${descriptor.characteristic.uuid}: estado $status")
+                    if (status == BluetoothGatt.GATT_INSUFFICIENT_AUTHENTICATION || status == BluetoothGatt.GATT_INSUFFICIENT_ENCRYPTION) {
+                        // El lector pide estar vinculado: se inicia desde acá (el PIN de este tipo de lector suele ser 000000)
+                        Log.i("BtManager", "el lector exige vinculación: se pide")
+                        g.device.createBond()
+                        return
+                    }
                     escribirSiguienteDescriptor(g)
                 }
 
@@ -304,7 +314,7 @@ class BtManager(private val adapter: BluetoothAdapter?, private val context: Con
                     }
                 }
             }
-            val g = device.connectGatt(context, false, callback)
+            val g = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
             cont.invokeOnCancellation { runCatching { g.close() } }
         }
     }

@@ -30,7 +30,7 @@ class BtConnectionViewModel(app: Application) : AndroidViewModel(app) {
 
     fun pairedDevices(): List<BluetoothDevice> = BtConexion.pairedDevices(app)
 
-    fun conectar(device: BluetoothDevice) = BtConexion.conectar(app, device)
+    fun conectar(device: BluetoothDevice, sinVincular: Boolean = false) = BtConexion.conectar(app, device, sinVincular)
 
     fun isConnected(): Boolean = BtConexion.isConnected(app)
 

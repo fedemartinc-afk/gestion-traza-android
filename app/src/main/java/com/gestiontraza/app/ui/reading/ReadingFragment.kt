@@ -5,6 +5,7 @@ import android.media.ToneGenerator
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
+import com.gestiontraza.app.data.PrefijoCaravana
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -225,7 +226,7 @@ class ReadingFragment : Fragment() {
 
         // Agrega lo escrito (Enter del lector, acción "Listo" del teclado).
         val agregarManual = {
-            val codigo = et.text?.toString()?.trim() ?: ""
+            val codigo = PrefijoCaravana.completar(et.text?.toString() ?: "")
             if (codigo.isNotEmpty()) {
                 if (vm.addRaw(codigo)) et.setText("")
                 // Ocultar teclado y devolver foco al HID
@@ -243,6 +244,7 @@ class ReadingFragment : Fragment() {
             else
                 android.text.InputType.TYPE_CLASS_NUMBER
             binding.btnToggleTeclado.text = if (tecladoQwerty) "123" else "ABC"
+            binding.tilManual.prefixText = if (tecladoQwerty) null else PrefijoCaravana.PREFIJO     // las alfanuméricas no lo llevan
             et.setSelection(et.text?.length ?: 0)
             et.post {
                 et.requestFocus()
@@ -277,11 +279,12 @@ class ReadingFragment : Fragment() {
                 // sigue tipeando, o el lector no terminó de mandar todo), no se
                 // toca el campo — se espera una pausa real antes de intentarlo,
                 // y si falla se deja el texto como está en vez de borrarlo.
+                // Con los 10 dígitos que van después de 03201 se completa el número; se espera un poco más, por si sigue escribiendo.
                 debounceManual = Runnable {
-                    if (agregarListado(et.text?.toString() ?: "")) et.setText("")
+                    if (agregarListado(PrefijoCaravana.completar(et.text?.toString() ?: "", automatico = true))) et.setText("")
                     et.post { et.requestFocus() }
                 }
-                debounceHandler.postDelayed(debounceManual!!, 180)
+                debounceHandler.postDelayed(debounceManual!!, if (PrefijoCaravana.faltaCompletar(text)) 700 else 180)
             }
         })
 

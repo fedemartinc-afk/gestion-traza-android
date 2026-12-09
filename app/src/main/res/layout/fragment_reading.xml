@@ -200,6 +200,10 @@
             android:gravity="center_vertical">
 
         <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/tilManual"
+            android:hint="Completá los 10 dígitos"
+            app:prefixText="03201"
+            app:expandedHintEnabled="false"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
@@ -209,7 +213,6 @@
                 android:id="@+id/etManual"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:hint="Ingresar código manualmente"
                 android:fontFamily="monospace"
                 android:textSize="13sp"
                 android:inputType="number"

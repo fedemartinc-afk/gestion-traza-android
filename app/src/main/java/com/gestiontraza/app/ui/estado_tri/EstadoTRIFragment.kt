@@ -163,7 +163,7 @@ class EstadoTRIFragment : Fragment() {
                 else
                     "Verificando $actual de $total... (reintento ${pasada - 1} de ${ConsultaConReintentos.MAX_REINTENTOS})"
             },
-            esValido = { it.ok }
+            esValido = { !it.muchasSolicitudes }
         ) { cod ->
             withContext(Dispatchers.IO) {
                 SenasaClient.consultarCaravana(base, session.wsUsername, session.wsToken, cod)

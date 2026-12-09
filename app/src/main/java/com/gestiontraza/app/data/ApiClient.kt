@@ -75,8 +75,47 @@ object ApiClient {
         }
     }
 
+    /** "Sesiones en dispositivos": si el módulo está habilitado y si la web pidió sincronizar este teléfono. */
+    fun estadoSincronizacion(baseUrl: String, token: String, uid: String): Result =
+        pedirDispositivo(Request.Builder().url("$baseUrl/api/android/dispositivo-sesiones?uid=$uid").get(), token)
+
+    /** Sube las sesiones guardadas en este teléfono. */
+    fun enviarSesionesDispositivo(baseUrl: String, token: String, cuerpo: JSONObject): Result =
+        pedirDispositivo(Request.Builder().url("$baseUrl/api/android/dispositivo-sesiones").post(cuerpo.toString().toRequestBody(JSON)), token)
+
+    private fun pedirDispositivo(pedido: Request.Builder, token: String): Result {
+        return try {
+            val resp = client.newCall(pedido.addHeader("Authorization", "Bearer $token").addHeader("X-App-Edition", "plus").build()).execute()
+            val body = resp.body?.string() ?: ""
+            val json = runCatching { JSONObject(body) }.getOrNull()
+            if (resp.isSuccessful && json != null) Result(true, "", json)
+            else Result(false, json?.optString("error")?.ifBlank { null } ?: "Error ${resp.code}", json)
+        } catch (e: Exception) {
+            Result(false, "Sin conexión: ${e.message}")
+        }
+    }
+
     /** El Excel de un informe de VISEC: [ok] con [nombre] y [bytes], o un [mensaje] de error. */
     class ExcelVisec(val ok: Boolean, val mensaje: String, val nombre: String = "", val bytes: ByteArray? = null)
+
+    /** Un PDF de un informe de VISEC ([n] = cuál, uno por DTE). Misma forma de respuesta que el Excel. */
+    fun pdfVisec(baseUrl: String, token: String, id: Long, n: Int): ExcelVisec {
+        return try {
+            val req = Request.Builder()
+                .url("$baseUrl/api/android/visec/informes/$id/pdf/$n")
+                .addHeader("Authorization", "Bearer $token")
+                .get().build()
+            val resp = client.newCall(req).execute()
+            if (!resp.isSuccessful) {
+                val json = runCatching { JSONObject(resp.body?.string() ?: "") }.getOrNull()
+                return ExcelVisec(false, json?.optString("error")?.ifBlank { null } ?: "Error ${resp.code}")
+            }
+            val nombre = Regex("filename=\"?([^\";]+)").find(resp.header("Content-Disposition") ?: "")?.groupValues?.get(1) ?: "informe_visec.pdf"
+            ExcelVisec(true, "", nombre, resp.body?.bytes())
+        } catch (e: Exception) {
+            ExcelVisec(false, "Sin conexión: ${e.message}")
+        }
+    }
 
     fun excelVisec(baseUrl: String, token: String, id: Long): ExcelVisec {
         return try {

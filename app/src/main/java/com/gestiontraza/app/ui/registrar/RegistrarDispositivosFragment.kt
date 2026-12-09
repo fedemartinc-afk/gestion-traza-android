@@ -3,6 +3,7 @@
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
+import com.gestiontraza.app.data.PrefijoCaravana
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -465,8 +466,8 @@ class RegistrarDispositivosFragment : Fragment() {
                     agregarManual()
                     return
                 }
-                debounceManual = Runnable { agregarManual() }
-                debounceHandler.postDelayed(debounceManual!!, 180)
+                debounceManual = Runnable { agregarManual(automatico = true) }
+                debounceHandler.postDelayed(debounceManual!!, if (PrefijoCaravana.faltaCompletar(text)) 700 else 180)
             }
         })
 
@@ -487,8 +488,8 @@ class RegistrarDispositivosFragment : Fragment() {
         }
     }
 
-    private fun agregarManual() {
-        val codigo = binding.etManual.text?.toString()?.trim()?.uppercase() ?: ""
+    private fun agregarManual(automatico: Boolean = false) {
+        val codigo = PrefijoCaravana.completar(binding.etManual.text?.toString() ?: "", automatico).uppercase()
         if (codigo.isEmpty()) return
         if (!lecturaActiva) {
             val renspa = binding.etRenspa.text?.toString()?.trim() ?: ""
@@ -519,6 +520,7 @@ class RegistrarDispositivosFragment : Fragment() {
             else
                 android.text.InputType.TYPE_CLASS_NUMBER
             binding.btnToggleTecladoManual.text = if (tecladoManualQwerty) "123" else "ABC"
+            binding.tilManual.prefixText = if (tecladoManualQwerty) null else PrefijoCaravana.PREFIJO
             et.setSelection(et.text?.length ?: 0)
             et.post {
                 et.requestFocus()

@@ -21,6 +21,7 @@ import kotlinx.coroutines.withContext
 object VisecEstado {
     @Volatile var habilitado: Boolean? = null
     @Volatile var maxNombre: Int = 70
+    @Volatile var maxCaravanasInforme: Int = 60     // más de esto se divide en varios informes
 }
 
 /** Le pregunta a la web si el usuario tiene el módulo Verificar en VISEC. false también si no hay conexión. */
@@ -31,6 +32,7 @@ suspend fun consultarVisecHabilitado(session: SessionManager): Boolean {
     if (!r.ok) return VisecEstado.habilitado ?: false
     VisecEstado.habilitado = r.data?.optBoolean("habilitado", false) ?: false
     VisecEstado.maxNombre = r.data?.optInt("max_nombre", 70) ?: 70
+    VisecEstado.maxCaravanasInforme = r.data?.optInt("max_caravanas_informe", 60) ?: 60
     return VisecEstado.habilitado == true
 }
 
@@ -74,7 +76,13 @@ fun Fragment.enviarAVisec(
     val ayuda = TextView(ctx).apply {
         textSize = 12f
         text = "Ese nombre va a la Descripción del informe en VISEC; podés cambiarlo antes de enviar. " +
-            "Se envían ${validas.size} caravana${if (validas.size != 1) "s" else ""}."
+            "Se envían ${validas.size} caravana${if (validas.size != 1) "s" else ""}." +
+            (VisecEstado.maxCaravanasInforme.let { tope ->
+                if (validas.size > tope) {
+                    val n = (validas.size + tope - 1) / tope
+                    "\n\n⚠ Para que VISEC no demore mucho más, el informe se va a dividir en $n informes de hasta $tope caravanas."
+                } else ""
+            })
         setPadding(0, (8 * dp).toInt(), 0, 0)
     }
     val contenido = LinearLayout(ctx).apply {
@@ -99,7 +107,9 @@ fun Fragment.enviarAVisec(
                 dialogo.dismiss()
                 // Queda anotada para avisar cuando el informe termine (necesita permiso de notificaciones en Android 13 o más)
                 if (r.ok) {
-                    VisecAviso.registrar(requireContext().applicationContext, r.data?.optLong("id") ?: 0L)
+                    val ids = r.data?.optJSONArray("ids")
+                    if (ids != null && ids.length() > 0) for (i in 0 until ids.length()) VisecAviso.registrar(requireContext().applicationContext, ids.optLong(i))
+                    else VisecAviso.registrar(requireContext().applicationContext, r.data?.optLong("id") ?: 0L)
                     if (android.os.Build.VERSION.SDK_INT >= 33 && !VisecAviso.puedeNotificar(requireContext())) {
                         requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7301)
                     }

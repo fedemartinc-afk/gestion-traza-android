@@ -131,7 +131,7 @@ class UbicacionActualFragment : Fragment() {
                 },
                 // Una respuesta "ok" sin RENSPA también se reintenta: SENASA a veces la
                 // devuelve incompleta.
-                esValido = { it.ok && it.renspaActual.isNotBlank() }
+                esValido = { !it.muchasSolicitudes }
             ) { caravana ->
                 val estado = withContext(Dispatchers.IO) {
                     SenasaClient.consultarCaravana(base, session.wsUsername, session.wsToken, caravana)
@@ -174,7 +174,7 @@ class UbicacionActualFragment : Fragment() {
     }
 
     private fun reintentarFallidas() {
-        val fallidas = resultados.filter { !it.ok || it.renspa.isBlank() }.map { it.codigo }
+        val fallidas = resultados.filter { (!it.ok || it.renspa.isBlank()) && !it.error.contains(SenasaClient.SIN_DECLARAR) }.map { it.codigo }
         if (fallidas.isNotEmpty()) consultar(fallidas)
     }
 
@@ -186,7 +186,8 @@ class UbicacionActualFragment : Fragment() {
         } else {
             showBanner(false, "$ok ubicada(s)  ·  $fallidas sin datos")
         }
-        binding.btnReintentar.visibility = if (fallidas > 0) View.VISIBLE else View.GONE
+        val reintentables = resultados.count { (!it.ok || it.renspa.isBlank()) && !it.error.contains(SenasaClient.SIN_DECLARAR) }
+        binding.btnReintentar.visibility = if (reintentables > 0) View.VISIBLE else View.GONE
     }
 
     private fun showBanner(ok: Boolean, msg: String) {

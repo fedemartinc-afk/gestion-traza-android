@@ -151,7 +151,7 @@ class OrdenarOrigenFragment : Fragment() {
                 else
                     "Consultando datos $actual de $total… (reintento ${pasada - 1} de ${ConsultaConReintentos.MAX_REINTENTOS})"
             },
-            esValido = { it.ok }
+            esValido = { !it.muchasSolicitudes }
         ) { cod ->
             withContext(Dispatchers.IO) {
                 SenasaClient.consultarCaravana(base, session.wsUsername, session.wsToken, cod)
@@ -172,7 +172,7 @@ class OrdenarOrigenFragment : Fragment() {
 
     /** Reintenta manualmente solo las caravanas que quedaron sin datos tras los 10 intentos automáticos. */
     private suspend fun reintentarFallidas() {
-        val fallidas = caravanas.filter { datosCaravana[it]?.ok != true }
+        val fallidas = caravanas.filter { c -> datosCaravana[c].let { it == null || (!it.ok && !it.sinDeclarar) } }
         if (fallidas.isEmpty()) { actualizarPanelFallidas(); return }
 
         binding.btnReintentarFallidas.isEnabled = false
@@ -187,7 +187,7 @@ class OrdenarOrigenFragment : Fragment() {
                 else
                     "Reintentando $actual de $total… (intento ${pasada - 1} de ${ConsultaConReintentos.MAX_REINTENTOS})"
             },
-            esValido = { it.ok }
+            esValido = { !it.muchasSolicitudes }
         ) { cod ->
             withContext(Dispatchers.IO) {
                 SenasaClient.consultarCaravana(base, session.wsUsername, session.wsToken, cod)
@@ -208,7 +208,7 @@ class OrdenarOrigenFragment : Fragment() {
 
     @SuppressLint("SetTextI18n")
     private fun actualizarPanelFallidas() {
-        val fallidas = datosCaravana.values.count { !it.ok }
+        val fallidas = datosCaravana.values.count { !it.ok && !it.sinDeclarar }
         if (fallidas > 0) {
             binding.panelFallidas.visibility = View.VISIBLE
             binding.tvFallidasInfo.text = "⚠ $fallidas caravana${if (fallidas != 1) "s" else ""} no se pudo consultar"

@@ -1,6 +1,8 @@
 package com.gestiontraza.app.ui.estado
 
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.widget.EditText
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
@@ -9,6 +11,7 @@ import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.Observer
 import com.gestiontraza.app.bluetooth.BtConnectionViewModel
 import com.gestiontraza.app.data.FormatoCaravana
+import com.gestiontraza.app.data.PrefijoCaravana
 
 class ResultadoParseoCaravanas(val nuevas: List<String>, val invalidas: List<String>, val repetidas: Int)
 
@@ -20,7 +23,8 @@ fun parsearCaravanasNuevas(texto: String, existentes: Collection<String>): Resul
     val invalidas = mutableListOf<String>()
     var repetidas = 0
     texto.split(Regex("[\\s,;]+")).forEach { crudo ->
-        val token = crudo.replace("#", "").trim()
+        // Primero se resuelve el 03201 que ya estaba escrito (el lector en modo HID escribe la caravana entera detrás)
+        val token = PrefijoCaravana.completar(crudo.replace("#", "").trim())
         if (token.isEmpty()) return@forEach
         val partes = if (token.length > 15 && token.length % 15 == 0 && token.all { it.isDigit() })
             token.chunked(15) else listOf(token)
@@ -47,6 +51,8 @@ fun Fragment.mostrarDialogoAgregarCaravanas(
     val btVm: BtConnectionViewModel by activityViewModels()
     val et = EditText(requireContext()).apply {
         hint = "Escribí, pegá o leé con el lector"
+        setText(PrefijoCaravana.PREFIJO)               // se completan los 10 dígitos que siguen
+        setSelection(text.length)
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
             InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         minLines = 3
@@ -54,10 +60,21 @@ fun Fragment.mostrarDialogoAgregarCaravanas(
         setPadding(48, 24, 48, 24)
         requestFocus()
     }
+    // Al pasar de renglón, el siguiente ya empieza con 03201
+    et.addTextChangedListener(object : TextWatcher {
+        private var enterNuevo = false
+        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+            enterNuevo = s != null && count > 0 && start + count == s.length && s.endsWith("\n")
+        }
+        override fun afterTextChanged(s: Editable?) {
+            if (enterNuevo && s != null) { enterNuevo = false; s.append(PrefijoCaravana.PREFIJO) }
+        }
+    })
     val observer = Observer<Unit> {
         val lineas = btVm.drenarLineas()
         if (lineas.isNotEmpty()) {
-            val previo = et.text.toString()
+            val previo = et.text.toString().removeSuffix(PrefijoCaravana.PREFIJO)      // las lecturas van enteras
             val sep = if (previo.isEmpty() || previo.endsWith("\n")) "" else "\n"
             et.setText(previo + sep + lineas.joinToString("\n") + "\n")
             et.setSelection(et.text.length)
@@ -70,7 +87,7 @@ fun Fragment.mostrarDialogoAgregarCaravanas(
         .setTitle("Agregar caravanas")
         .setMessage(
             if (btVm.isConnected()) "Lector conectado: las lecturas aparecen acá solas."
-            else "Podés escribir o pegar una o varias, una por línea."
+            else "Completá los 10 dígitos que siguen a 03201. Podés cargar varias, una por línea, o pegarlas."
         )
         .setView(et)
         .setPositiveButton("Agregar y verificar", null)

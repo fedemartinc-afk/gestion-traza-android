@@ -40,7 +40,12 @@ object SenasaClient {
         val titular: String = "",
         val sexo: String = "",
         val raza: String = ""
-    )
+    ) {
+        /** SENASA contestó que no está declarada: no sirve reintentar. */
+        val sinDeclarar: Boolean get() = error.contains(SIN_DECLARAR)
+        /** Hubo demasiadas solicitudes: se vuelve a intentar. */
+        val muchasSolicitudes: Boolean get() = !ok && esMuchasSolicitudes(error)
+    }
 
     data class DteInfo(
         val origenCodigo: String,
@@ -60,12 +65,29 @@ object SenasaClient {
      * SENASA usa HTTP 200 para todo — el error viene dentro del body con "errorCode".
      * Devuelve Pair(exitoso, mensajeError). Si exitoso=true, mensajeError está vacío.
      */
+    private val LEYENDA_SIN_DECLARAR = Regex("La caravana ingresada no existe en la especie [^\"\\\\.]*\\.?", RegexOption.IGNORE_CASE)
+
+    /** SENASA responde "La caravana ingresada no existe en la especie BOVINOS": se muestra "Caravana sin declarar en SENASA". */
+    internal fun textoSenasa(msg: String): String =
+        LEYENDA_MUCHAS.replace(LEYENDA_SIN_DECLARAR.replace(msg, SIN_DECLARAR), MUCHAS_SOLICITUDES)
+
+    /** Respuesta definitiva de SENASA: con esa caravana no se vuelve a consultar. */
+    const val SIN_DECLARAR = "Caravana sin declarar en SENASA"
+
+    /** "Demasiadas solicitudes": el único caso en que se vuelve a intentar solo. */
+    const val MUCHAS_SOLICITUDES = "No se pudo obtener información, presione Reintentar fallidas"
+    private val LEYENDA_MUCHAS = Regex(
+        "Demasiadas solicitudes(\\.\\s*Intente nuevamente en unos instantes\\.?|\\.)?|^HTTP 429$", RegexOption.IGNORE_CASE)
+
+    internal fun esMuchasSolicitudes(error: String): Boolean =
+        error.contains(MUCHAS_SOLICITUDES) || error.contains("Demasiadas solicitudes", ignoreCase = true) || error == "HTTP 429"
+
     internal fun parsearRespuestaSenasa(j: JSONObject?, httpCode: Int): Pair<Boolean, String> {
         if (j == null) return Pair(false, "Respuesta vacía (HTTP $httpCode)")
         // Error explícito de SENASA: campo errorCode presente
         if (j.has("errorCode")) {
             val msg = j.optString("errorMessage").ifBlank { "Error SENASA ${j.optInt("errorCode")}" }
-            return Pair(false, msg)
+            return Pair(false, textoSenasa(msg))
         }
         val ok = j.optBoolean("ok", false) || j.optBoolean("success", false)
         if (!ok) {
@@ -77,7 +99,7 @@ object SenasaClient {
                 ?: j.optString("message").ifBlank { null }
                 ?: j.optString("descripcion").ifBlank { null }
                 ?: "HTTP $httpCode"
-            return Pair(false, msg)
+            return Pair(false, textoSenasa(msg))
         }
         return Pair(true, "")
     }
@@ -120,7 +142,8 @@ object SenasaClient {
             val resp = client.newCall(req).execute()
             val body = resp.body?.string() ?: ""
             val j = runCatching { JSONObject(body) }.getOrNull()
-                ?: return EstadoCaravana(codigo = caravana, ok = false, renspaActual = "", bloqueada = false, deBaja = false, reemplazada = false, excluidaUE = false, error = "Sin respuesta")
+                ?: return EstadoCaravana(codigo = caravana, ok = false, renspaActual = "", bloqueada = false, deBaja = false, reemplazada = false, excluidaUE = false,
+                    error = if (resp.code == 429) MUCHAS_SOLICITUDES else "Sin respuesta")
 
             val (exitoso, errorMsg) = parsearRespuestaSenasa(j, resp.code)
             if (!exitoso) return EstadoCaravana(codigo = caravana, ok = false, renspaActual = "", bloqueada = false, deBaja = false, reemplazada = false, excluidaUE = false, error = errorMsg)

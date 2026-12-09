@@ -46,19 +46,20 @@ object BtConexion {
 
     fun isConnected(app: Application): Boolean = manager(app).isConnected
 
-    fun conectar(app: Application, device: BluetoothDevice) {
-        guardarUltimo(app, device)
+    fun conectar(app: Application, device: BluetoothDevice, sinVincular: Boolean = false) {
+        guardarUltimo(app, device, sinVincular)
         _estado.value = BtConnectionViewModel.Estado.Conectando(device.name ?: device.address)
         BtService.iniciar(app)
-        manager(app).connect(device)
+        manager(app).connect(device, sinVincular)
     }
 
     // ---- Último lector: se recuerda para volver a conectarlo solo al abrir la app ----
     private const val PREFS_ULTIMO = "bt_ultimo_lector"
 
-    private fun guardarUltimo(app: Application, device: BluetoothDevice) {
+    private fun guardarUltimo(app: Application, device: BluetoothDevice, sinVincular: Boolean) {
         app.getSharedPreferences(PREFS_ULTIMO, android.content.Context.MODE_PRIVATE).edit()
-            .putString("direccion", device.address).putString("nombre", device.name ?: device.address).putBoolean("auto", true).apply()
+            .putString("direccion", device.address).putString("nombre", device.name ?: device.address).putBoolean("auto", true)
+            .putBoolean("sin_vincular", sinVincular).apply()
     }
 
     /** El lector se desconectó a propósito: no se vuelve a conectar solo hasta que se lo elija otra vez. */
@@ -80,9 +81,18 @@ object BtConexion {
         if (!prefs.getBoolean("auto", true)) return null
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
             androidx.core.content.ContextCompat.checkSelfPermission(app, android.Manifest.permission.BLUETOOTH_CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED) return null
-        val device = try { pairedDevices(app).firstOrNull { it.address == direccion } } catch (e: SecurityException) { null } ?: return null
-        conectar(app, device)
-        return device.name ?: device.address
+        // Un lector elegido por búsqueda no está entre los vinculados: se lo llama por su dirección.
+        val sinVincular = prefs.getBoolean("sin_vincular", false)
+        val device = try {
+            if (sinVincular) app.getSystemService(BluetoothManager::class.java)?.adapter?.takeIf { it.isEnabled }?.getRemoteDevice(direccion)
+            else pairedDevices(app).firstOrNull { it.address == direccion }
+        } catch (e: SecurityException) { null } ?: return null
+        val nombre = prefs.getString("nombre", null) ?: direccion
+        conectar(app, device, sinVincular)
+        if (sinVincular) {                                   // sin vincular, Android puede no saber el nombre todavía
+            _estado.value = BtConnectionViewModel.Estado.Conectando(nombre)
+        }
+        return nombre
     }
 
     fun desconectar(app: Application) {
